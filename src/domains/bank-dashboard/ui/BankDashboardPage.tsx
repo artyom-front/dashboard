@@ -37,7 +37,7 @@ export function BankDashboardPage({ bankCode }: BankDashboardPageProps) {
 
   const filters = useMemo(() => parseDashboardFilters(params, normalizedBank), [params, normalizedBank]);
   const page = useMemo(() => toPositiveInt(params.get('page'), 1), [params]);
-  const perPage = useMemo(() => toPositiveInt(params.get('perPage'), 10), [params]);
+  const perPage = useMemo(() => toPositiveInt(params.get('perPage'), 50), [params]);
 
   const [data, setData] = useState<B24Deal[]>([]);
   const [meta, setMeta] = useState<PageMeta>({ total: 0, page: 1, perPage: 10, hasNext: false });

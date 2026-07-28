@@ -19,7 +19,7 @@ export function exportToCsv(deals: B24Deal[], filename: string = 'deals.csv') {
     deal.TITLE,
     STAGE_MAP[deal.STAGE_ID] || deal.STAGE_ID,
     new Date(deal.DATE_CREATE).toLocaleDateString('ru-RU'),
-    new Date(deal.DATE_MODIFY).toLocaleDateString('ru-RU'),
+    deal.DATE_MODIFY ? new Date(deal.DATE_MODIFY).toLocaleDateString('ru-RU') : '',
     deal.ASSIGNED_BY_ID,
     deal.COMMENTS || '',
     deal.SOURCE_DESCRIPTION || '',

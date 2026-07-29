@@ -21,14 +21,16 @@ export interface B24Deal {
   STAGE_ID: string;
   DATE_CREATE: string;
   DATE_MODIFY?: string;
-  LAST_ACTIVITY_TIME?: string;
+  // LAST_ACTIVITY_TIME?: string;
+  UF_CRM_LAST_TIMELINE_COMMENT_DATE?: string;
   ASSIGNED_BY_ID?: string;
   ASSIGNED_BY_NAME?: string;
   CONTACT_ID?: string;
   CONTACT_NAME?: string;
   CONTACT_PHONE?: string;
   CONTACT_EMAIL?: string;
-  COMMENTS?: string;
+  // COMMENTS?: string;
+  UF_CRM_LAST_TIMELINE_COMMENT?: string;  
 
   // ИНН / сайт / CMS
   UF_CRM_1605269817?: string;   // ИНН / КПП / ОГРН

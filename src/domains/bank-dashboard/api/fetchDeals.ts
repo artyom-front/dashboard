@@ -39,7 +39,10 @@ async function loadAllDeals(sortBy: 'DATE_CREATE' | 'TITLE', sortOrder: 'ASC' | 
       filter: baseFilter,
       select: [
         '*',
-        'COMMENTS',
+        // 'COMMENTS',
+        'UF_CRM_LAST_TIMELINE_COMMENT',
+        'UF_CRM_LAST_TIMELINE_COMMENT_DATE',
+        'LAST_ACTIVITY_TIME',
         'UF_CRM_1605269817',      // ИНН / КПП / ОГРН
         'UF_CRM_1745403299',      // ИНН (новое)
         'UF_CRM_1696587488771',   // Сайт

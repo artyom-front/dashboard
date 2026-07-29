@@ -158,7 +158,7 @@ export function DealTable({ data, total, page, perPage, hasNext, loading = false
                     const borderColor = STAGE_BORDER_COLORS[stageId] || '#6b7280';
                     const bgColor = STAGE_BG_COLORS[stageId] || '';
                     const okValue = getValue(deal, ['UF_CRM_1777552279762']);
-                    const commentValue = getValue(deal, ['COMMENTS']);
+                    const commentValue = getValue(deal, ['UF_CRM_LAST_TIMELINE_COMMENT']);
 
                     return (
                       <Fragment key={String(id ?? `${page}-${index}`)}>
@@ -256,7 +256,7 @@ export function DealTable({ data, total, page, perPage, hasNext, loading = false
                                         'UF_CRM_1783350550684',
                                       ]))}
                                     />
-                                    <DetailCard label="Дата связи" value={formatDate(getValue(deal, ['LAST_ACTIVITY_TIME', 'UF_CRM_1696588034362']))} />
+                                    <DetailCard label="Дата связи" value={formatDate(getValue(deal, ['UF_CRM_LAST_TIMELINE_COMMENT_DATE', 'LAST_ACTIVITY_TIME','UF_CRM_1696588034362']))} />
                                     <DetailCard
                                       label="Контакты клиента"
                                       value={

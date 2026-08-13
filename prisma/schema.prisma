@@ -1,0 +1,113 @@
+// prisma\schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")  // <-- ADD THIS BACK
+}
+model Organization {
+  id           Int      @id @default(autoincrement())
+  code         String   @unique @db.VarChar(50)
+  name         String   @db.VarChar(255)
+  b24SourceIds String[] @map("b24_source_ids")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  deals        Deal[]
+  users        UserOrganization[]   // <-- ADD THIS
+  @@map("organizations")
+}
+
+model DashboardUser {
+  id            Int                @id @default(autoincrement())
+  email         String             @unique @db.VarChar(255)
+  name          String?            @db.VarChar(255)
+  role          String             @db.VarChar(20)
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  organizations UserOrganization[]
+  @@map("dashboard_users")
+}
+
+model UserOrganization {
+  userId         Int @map("user_id")
+  organizationId Int @map("organization_id")
+  user           DashboardUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  @@id([userId, organizationId])
+  @@map("user_organizations")
+}
+
+model Deal {
+  id              Int       @id @default(autoincrement())
+  b24Id           Int       @unique @map("b24_id")
+  organizationId  Int?      @map("organization_id")
+  organization    Organization? @relation(fields: [organizationId], references: [id])
+  title           String?   @db.VarChar(500)
+  stageId         String?   @map("stage_id") @db.VarChar(50)
+  categoryId      Int?      @map("category_id")
+  assignedById    Int?      @map("assigned_by_id")
+  contactId       Int?      @map("contact_id")
+  companyId       Int?      @map("company_id")
+  sourceId        String?   @map("source_id") @db.VarChar(50)
+  inn             String?   @db.VarChar(100)
+  newInn          String?   @map("new_inn") @db.VarChar(100)
+  siteUrl         String?   @map("site_url") @db.VarChar(500)
+  cms             String?   @db.VarChar(100)
+  certDate        DateTime? @map("cert_date") @db.Date
+  testDate        DateTime? @map("test_date") @db.Date
+  launchDate      DateTime? @map("launch_date") @db.Date
+  needOk          Boolean?  @map("need_ok")
+  cloud           Boolean?
+  cloudTestDate   DateTime? @map("cloud_test_date") @db.Date
+  sslStatus       String?   @map("ssl_status") @db.VarChar(50)
+  okType          String?   @map("ok_type") @db.VarChar(50)
+  nextContactDate DateTime? @map("next_contact_date") @db.Date
+  comments        String?   @db.Text
+  b24DateCreate   DateTime? @map("b24_date_create") @db.Timestamptz(3)
+  b24DateModify   DateTime? @map("b24_date_modify") @db.Timestamptz(3)
+  rawData         Json?     @map("raw_data")
+  lastSyncAt      DateTime  @default(now()) @map("last_sync_at") @db.Timestamptz(3)
+  deleted         Boolean   @default(false)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  history         DealHistory[]
+  @@index([organizationId])
+  @@index([stageId])
+  @@index([b24DateCreate])
+  @@index([b24DateModify])
+  @@index([sourceId])
+  @@index([assignedById])
+  @@index([inn])
+  @@index([deleted, organizationId, b24DateCreate])
+  @@map("deals")
+}
+
+model DealHistory {
+  id           Int      @id @default(autoincrement())
+  dealId       Int      @map("deal_id")
+  deal         Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  changedAt    DateTime @map("changed_at") @db.Timestamptz(3)
+  changedBy    Int?     @map("changed_by")
+  fieldName    String   @map("field_name") @db.VarChar(100)
+  oldValue     String?  @map("old_value") @db.Text
+  newValue     String?  @map("new_value") @db.Text
+  b24EventType String?  @map("b24_event_type") @db.VarChar(50)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  @@index([dealId, changedAt])
+  @@index([fieldName, changedAt])
+  @@index([changedAt])
+  @@map("deal_history")
+}
+
+model SyncState {
+  id           Int      @id @default(autoincrement())
+  entityType   String   @unique @map("entity_type") @db.VarChar(50)
+  lastSyncAt   DateTime @map("last_sync_at") @db.Timestamptz(3)
+  lastB24Id    Int?     @map("last_b24_id")
+  totalSynced  Int      @default(0) @map("total_synced")
+  status       String   @db.VarChar(20)
+  errorMessage String?  @map("error_message") @db.Text
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  @@map("sync_state")
+}

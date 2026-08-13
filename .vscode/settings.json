@@ -8,5 +8,7 @@
     "prepar",
     "дашборд",
     "тултипа"
-  ]
+  ],
+  "WillLuke.nextjs.addTypesOnSave": true,
+  "WillLuke.nextjs.hasPrompted": true
 }

@@ -1,3 +1,5 @@
+
+// src\lib\auth\allowlist.ts
 export type Role = 'admin' | 'manager' | 'viewer';
 
 export interface AllowedUser {

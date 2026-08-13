@@ -55,7 +55,7 @@ export function BankDashboardPage({ bankCode }: BankDashboardPageProps) {
       setLoading(true); setLoadError('');
       try {
         const apiQuery = buildDashboardSearchParams(filters, { page, perPage });
-        const res = await fetch(`/api/v1/deals?${apiQuery.toString()}`, { cache: 'no-store', signal: controller.signal });
+        const res = await fetch(`/api/v1/deals-db?${apiQuery.toString()}`, { cache: 'no-store', signal: controller.signal });
         if (!res.ok) throw new Error(`Ошибка загрузки (${res.status})`);
         const result = await res.json();
         setData(Array.isArray(result.deals) ? result.deals : []);
@@ -93,7 +93,7 @@ export function BankDashboardPage({ bankCode }: BankDashboardPageProps) {
     setIsExporting(true); setLoadError('');
     try {
       const query = buildDashboardSearchParams(filters, { page: 1, perPage });
-      const res = await fetch(`/api/v1/deals/export?${query.toString()}`, { credentials: 'include' });
+      const res = await fetch(`/api/v1/deals-db/export?${query.toString()}`, { credentials: 'include' });
       if (!res.ok) throw new Error('Ошибка экспорта');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

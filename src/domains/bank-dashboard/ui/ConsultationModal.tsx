@@ -4,20 +4,30 @@ import { useState } from 'react';
 import { X, Send, Building2, User, Phone, Mail, Globe, FileText, MessageSquare, Loader2 } from 'lucide-react';
 
 /**
- * 🆕 УНИВЕРСАЛЬНАЯ ФОРМА ЗАЯВКИ.
+ * 🆕 УНИВЕРСАЛЬНАЯ ФОРМА ЗАЯВКИ с выбором воронки CRM.
  *
- * funnel = 'websiteCreation' (по умолчанию) → воронка «Создание сайта» (CATEGORY_ID 28, стадия C28:NEW «Новая заявка»).
- *   Форма содержит пока только ФИО и Номер телефона.
- * funnel = 'cloudCash' → воронка «Облачная касса» (CATEGORY_ID 26, стадия C26:NEW).
- *   Прежняя полная форма (Организация, ИНН, Email, Сайт, Интеграция, Облачная касса, Комментарий) — код сохранён.
+ * При открытии формы вверху есть выпадающий список «Тип заявки»:
+ *   • «Облачная касса»   → прежняя полная форма (Организация, ИНН, Контактное лицо, Телефон,
+ *                          Email, Сайт, Интеграция, Облачная касса, Комментарий).
+ *                          Сделка создаётся в воронке «Облачная касса» (CATEGORY_ID 26, C26:NEW).
+ *   • «Создание сайта»   → только ФИО и Номер телефона.
+ *                          Сделка создаётся в воронке «Создание сайта» (CATEGORY_ID 28, C28:NEW «Новая заявка»).
  *
- * Чтобы открыть форму для нужной воронки, передайте проп funnel:
- *   <ConsultationModal isOpen={...} onClose={...} funnel="websiteCreation" />
+ * Ответственный (ASSIGNED_BY_ID = 6593) — одинаковый для обеих воронок, как в «Облачной кассе».
+ * API-роут /api/v1/consultation уже поддерживает обе воронки через параметр funnel.
  */
 export type ConsultationFunnel = 'websiteCreation' | 'cloudCash';
 
+/** Воронка, выбранная в выпадающем списке по умолчанию (при открытии формы) */
+export const DEFAULT_CONSULTATION_FUNNEL: ConsultationFunnel = 'cloudCash';
+
+const FUNNEL_OPTIONS: Array<{ value: ConsultationFunnel; label: string }> = [
+  { value: 'cloudCash', label: 'Облачная касса' },
+  { value: 'websiteCreation', label: 'Создание сайта' },
+];
+
 const FUNNEL_META: Record<ConsultationFunnel, { title: string; successTitle: string; successHint: string }> = {
-  websiteCreation: { title: 'Заявка на создание сайта', successTitle: 'Отправлено!', successHint: 'Заявка создана в воронке «Создание сайта»' },
+  websiteCreation: { title: 'Заявка на создание сайта', successTitle: 'Отправлено!', successHint: 'Заявка создана в воронке «Создание сайта» (Новая заявка)' },
   cloudCash: { title: 'Заявка на консультацию', successTitle: 'Отправлено!', successHint: 'Сделка создана в Битрикс24' },
 };
 
@@ -25,7 +35,7 @@ interface ConsultationModalProps {
   isOpen: boolean;
   onClose: () => void;
   bankCode?: string;
-  funnel?: ConsultationFunnel; // 🆕 целевая воронка CRM (по умолчанию — «Создание сайта»)
+  funnel?: ConsultationFunnel; // 🆕 стартовое значение выпадающего списка (по умолчанию DEFAULT_CONSULTATION_FUNNEL)
 }
 
 const INTEGRATION_OPTIONS = [
@@ -40,7 +50,10 @@ const CLOUD_OPTIONS = [
   { value: 'Требуется консультация', label: 'Консультация' },
 ];
 
-export function ConsultationModal({ isOpen, onClose, bankCode, funnel = 'websiteCreation' }: ConsultationModalProps) {
+export function ConsultationModal({ isOpen, onClose, bankCode, funnel }: ConsultationModalProps) {
+  // 🆕 Выбранная воронка — выпадающий список в самой форме
+  const [selectedFunnel, setSelectedFunnel] = useState<ConsultationFunnel>(funnel ?? DEFAULT_CONSULTATION_FUNNEL);
+
   const [formData, setFormData] = useState({
     companyName: '',
     inn: '',
@@ -61,17 +74,24 @@ export function ConsultationModal({ isOpen, onClose, bankCode, funnel = 'website
 
   if (!isOpen) return null;
 
-  const meta = FUNNEL_META[funnel];
+  const meta = FUNNEL_META[selectedFunnel];
+
+  // 🆕 Смена воронки в выпадающем списке: сбрасываем ошибки валидации прежней формы
+  const handleFunnelChange = (value: ConsultationFunnel) => {
+    setSelectedFunnel(value);
+    setErrors({});
+    setSubmitError(null);
+  };
 
   const validate = () => {
     const newErrors: Record<string, string> = {};
 
-    // 🆕 Универсальная часть — обязательны только ФИО и телефон
+    // 🆕 Обязательные поля «Создание сайта» — только ФИО и телефон
     if (!formData.contactName.trim()) newErrors.contactName = 'Укажите ФИО';
     if (!formData.phone.trim()) newErrors.phone = 'Укажите телефон';
 
-    // ✅ Старые проверки полной формы «Облачной кассы» — сохранены (нужны только для funnel="cloudCash")
-    if (funnel === 'cloudCash') {
+    // ✅ Прежние проверки полной формы «Облачной кассы» — сохранены
+    if (selectedFunnel === 'cloudCash') {
       if (!formData.companyName.trim()) newErrors.companyName = 'Укажите название';
       if (!formData.inn.trim()) newErrors.inn = 'Укажите ИНН';
       else if (!/^\d{10,12}$/.test(formData.inn)) newErrors.inn = '10-12 цифр';
@@ -93,8 +113,8 @@ export function ConsultationModal({ isOpen, onClose, bankCode, funnel = 'website
       const res = await fetch('/api/v1/consultation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        // 🆕 Передаём funnel — в какую воронку CRM создать «Новая заявка»
-        body: JSON.stringify({ ...formData, bankCode, funnel }),
+        // 🆕 funnel — выбранная воронка: cloudCash (26) или websiteCreation (28)
+        body: JSON.stringify({ ...formData, bankCode, funnel: selectedFunnel }),
       });
 
       if (res.ok) {
@@ -158,11 +178,31 @@ export function ConsultationModal({ isOpen, onClose, bankCode, funnel = 'website
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
 
-            {funnel === 'websiteCreation' ? (
+            {/* ══════════════════════════════════════════════════════════
+                🆕 ВЫПАДАЮЩИЙ СПИСОК ВОРОНКИ CRM
+                «Облачная касса» → прежняя полная форма, сделка в воронке 26
+                «Создание сайта» → только ФИО и телефон, сделка в воронке 28
+                ══════════════════════════════════════════════════════════ */}
+            <div>
+              <label className={lbl}><FileText className="h-3.5 w-3.5 text-muted-foreground" />Тип заявки *</label>
+              <select
+                value={selectedFunnel}
+                onChange={(e) => handleFunnelChange(e.target.value as ConsultationFunnel)}
+                className={ic('funnel') + ' cursor-pointer'}
+              >
+                {FUNNEL_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+              <p className="mt-1 text-[10px] text-muted-foreground">
+                {selectedFunnel === 'websiteCreation'
+                  ? 'Заявка будет создана в воронке «Создание сайта» (Сделки → Создание сайта → Новая заявка)'
+                  : 'Заявка будет создана в воронке «Облачная касса»'}
+              </p>
+            </div>
+
+            {selectedFunnel === 'websiteCreation' ? (
               /* ══════════════════════════════════════════════════════════
-                 🆕 Универсальная форма: только ФИО и Номер телефона.
-                 Заявка падает в воронку «Создание сайта» (28, C28:NEW)
-                 ══════════════════════════════════════════════════════════ */
+                  🆕 «Создание сайта»: только ФИО и Номер телефона
+                  ══════════════════════════════════════════════════════════ */
               <>
                 <div>
                   <label className={lbl}><User className="h-3.5 w-3.5 text-muted-foreground" />ФИО *</label>
@@ -178,8 +218,8 @@ export function ConsultationModal({ isOpen, onClose, bankCode, funnel = 'website
               </>
             ) : (
               /* ══════════════════════════════════════════════════════════
-                 ✅ Прежняя полная форма воронки «Облачная касса» — код сохранён
-                 ══════════════════════════════════════════════════════════ */
+                  ✅ «Облачная касса»: прежняя полная форма — код сохранён
+                  ══════════════════════════════════════════════════════════ */
               <>
             {/* Row 1: Org + INN */}
             <div className="grid grid-cols-2 gap-3">

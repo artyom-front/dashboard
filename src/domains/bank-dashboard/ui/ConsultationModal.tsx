@@ -34,6 +34,8 @@ export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationMod
     comment: '',
   });
 
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
@@ -56,6 +58,7 @@ export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationMod
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
+    
     e.preventDefault();
     if (!validate()) return;
 
@@ -81,8 +84,8 @@ export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationMod
         const data = await res.json();
         alert(data.error || 'Ошибка отправки');
       }
-    } catch {
-      alert('Ошибка сети');
+    } catch (err) {
+         setSubmitError(err instanceof Error ? err.message : 'Ошибка сети. Попробуйте позже.');
     } finally {
       setLoading(false);
     }
@@ -194,6 +197,11 @@ export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationMod
             </div>
 
             {/* Submit */}
+            {submitError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/30 dark:bg-red-950/20 mb-2">
+                {submitError}
+              </div>
+            )}
             <button 
               type="submit" 
               disabled={loading} 

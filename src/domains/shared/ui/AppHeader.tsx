@@ -1,4 +1,3 @@
-// src\domains\shared\ui\AppHeader.tsx
 
 'use client';
 

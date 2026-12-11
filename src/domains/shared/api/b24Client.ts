@@ -1,7 +1,7 @@
 //src\domains\shared\api\b24Client.ts
 import { env } from '@/domains/shared/config/env';
 
-const BASE_URL = env.bitrixWebhook;
+const BASE_URL = env.BITRIX_WEBHOOK_URL;
 
 interface BitrixResponse {
   result?: unknown;

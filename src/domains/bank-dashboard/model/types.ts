@@ -1,4 +1,3 @@
-// src/domains/bank-dashboard/model/types.ts
 
 export interface B24Contact {
   ID: string;

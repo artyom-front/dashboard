@@ -10,19 +10,25 @@ import { STAGE_MAP } from '@/domains/bank-dashboard/model/constants';
 interface CompactFilterBarProps {
   filters: DashboardFilters; bankOptions: string[]; stageOptions: StageStat[];
   defaultBank: string; workingStageId?: string; loading?: boolean; isExporting?: boolean;
-  onChange: (patch: Partial<DashboardFilters>) => void; onExport: () => void;
+  onChange: (patch: Partial<DashboardFilters>) => void; onExport: () => void; userRole?: 'admin' | 'manager' | 'viewer';
 }
 
 const BANK_NAMES: Record<string, string> = { bspb: 'Банк СПБ', sber: 'СберБанк', vtb: 'ВТБ', alfa: 'Альфа-Банк', tinkoff: 'Т-Банк', raiff: 'Райффайзен', otkritie: 'Открытие', psb: 'Промсвязьбанк' };
 
-export function CompactFilterBar({ filters, bankOptions, stageOptions, defaultBank, workingStageId, loading = false, isExporting = false, onChange, onExport }: CompactFilterBarProps) {
+export function CompactFilterBar({ filters, bankOptions, stageOptions, defaultBank, workingStageId, loading = false, isExporting = false, onChange, onExport, userRole }: CompactFilterBarProps) {
   const router = useRouter();
   const [searchInput, setSearchInput] = useState(filters.search || '');
 
   const handleSearchSubmit = useCallback(() => { onChange({ search: searchInput.trim() || undefined }); }, [searchInput, onChange]);
   const handleBankChange = useCallback((bank: string) => { if (bank && bank !== filters.bank) router.push(`/bank/${bank}`); }, [filters.bank, router]);
   const hasActiveFilters = filters.search || filters.stageId || filters.dateFrom || filters.dateTo;
-  const clearFilters = useCallback(() => { setSearchInput(''); onChange({ search: undefined, stageId: undefined, dateFrom: undefined, dateTo: undefined }); }, [onChange]);
+  const clearFilters = useCallback(() => {
+      setSearchInput('');
+      onChange({
+        search: undefined, stageId: undefined, dateFrom: undefined, dateTo: undefined,
+        cert: '', cloud: '', launch: '',
+      });
+    }, [onChange]);
 
   return (
     <div className="card-surface soft-shadow space-y-3 p-4">
@@ -57,6 +63,51 @@ export function CompactFilterBar({ filters, bankOptions, stageOptions, defaultBa
             <option value="">Все стадии</option>
             {stageOptions.map((s) => <option key={s.stageId} value={s.stageId}>{STAGE_MAP[s.stageId] || s.stageId} ({s.count})</option>)}
           </select>
+
+                  <select
+          value={filters.cert}
+          onChange={(e) => onChange({ cert: e.target.value as '' | 'yes' | 'no' })}
+          disabled={loading}
+          className="h-9 rounded-lg border border-border bg-background px-3 text-sm outline-none transition focus:border-[#f10d30] disabled:opacity-50 cursor-pointer"
+        >
+          <option value="">Сертификат: все</option>
+          <option value="yes">Сертификат: установлен</option>
+          <option value="no">Сертификат: нет</option>
+        </select>
+
+        <select
+          value={filters.cloud}
+          onChange={(e) => onChange({ cloud: e.target.value as '' | 'yes' | 'no' })}
+          disabled={loading}
+          className="h-9 rounded-lg border border-border bg-background px-3 text-sm outline-none transition focus:border-[#f10d30] disabled:opacity-50 cursor-pointer"
+        >
+          <option value="">Касса: все</option>
+          <option value="yes">Касса: установлена</option>
+          <option value="no">Касса: нет</option>
+        </select>
+
+        <select
+          value={filters.launch}
+          onChange={(e) => onChange({ launch: e.target.value as '' | 'yes' | 'no' })}
+          disabled={loading}
+          className="h-9 rounded-lg border border-border bg-background px-3 text-sm outline-none transition focus:border-[#f10d30] disabled:opacity-50 cursor-pointer"
+        >
+          <option value="">Запуск: все</option>
+          <option value="yes">Запуск: выполнен</option>
+          <option value="no">Запуск: нет</option>
+        </select>
+        {userRole === 'admin' && (
+          <select
+            value={filters.internal}
+            onChange={(e) => onChange({ internal: e.target.value as '' | 'show' | 'only' })}
+            disabled={loading}
+            className="h-9 rounded-lg border border-border bg-background px-3 text-sm outline-none transition focus:border-[#f10d30] disabled:opacity-50 cursor-pointer"
+          >
+            <option value="">Тестовые: скрыты</option>
+            <option value="show">Тестовые: показать все</option>
+            <option value="only">Тестовые: только они</option>
+          </select>
+        )}
         </div>
         {workingStageId && workingStageId !== filters.stageId && <button onClick={() => onChange({ stageId: workingStageId })} disabled={loading} className="h-9 rounded-lg border border-[#2FC6F6]/30 bg-[#2FC6F6]/10 px-3 text-sm text-[#2FC6F6] transition hover:bg-[#2FC6F6]/20 active:scale-[0.98] disabled:opacity-50 cursor-pointer" type="button">В работе</button>}
         <div className="flex items-center gap-2">

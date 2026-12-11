@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { syncDeals } from '@/domains/bank-dashboard/api/syncDeals';
-
+export const dynamic = 'force-dynamic'; 
 // Защита cron endpoint'а
 const CRON_SECRET = process.env.CRON_SECRET;
 

@@ -1,5 +1,6 @@
-// src\domains\bank-dashboard\model\filter.ts
 import type { StageStat } from './types';
+
+export type TriState = '' | 'yes' | 'no';
 
 export type DashboardFilters = {
   bank: string;
@@ -8,6 +9,10 @@ export type DashboardFilters = {
   dateFrom: string;
   dateTo: string;
   sortOrder: 'ASC' | 'DESC';
+  cert: TriState;
+  cloud: TriState;
+  launch: TriState;
+  internal: '' | 'show' | 'only'; 
 };
 
 function localDateKey(date: Date) {
@@ -16,6 +21,9 @@ function localDateKey(date: Date) {
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
+
+// 🆕 Перемещена ПЕРЕД parseDashboardFilters
+const tri = (v: string | null): TriState => (v === 'yes' || v === 'no' ? v : '');
 
 export function parseDashboardFilters(
   params: URLSearchParams,
@@ -27,7 +35,13 @@ export function parseDashboardFilters(
     stageId: params.get('stageId')?.trim() || '',
     dateFrom: params.get('dateFrom')?.trim() || '',
     dateTo: params.get('dateTo')?.trim() || '',
-    sortOrder: params.get('sortOrder') === 'ASC' ? 'ASC' : 'DESC',
+    sortOrder: params.get('sortOrder') === 'ASC' ? 'ASC' : 'DESC',     
+    cert: tri(params.get('cert')),
+    cloud: tri(params.get('cloud')),
+    launch: tri(params.get('launch')),
+     internal: (params.get('internal') === 'show' || params.get('internal') === 'only')
+      ? params.get('internal') as 'show' | 'only'
+      : '',
   };
 }
 
@@ -51,6 +65,10 @@ export function buildDashboardSearchParams(
   if (filters.stageId) params.set('stageId', filters.stageId);
   if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
   if (filters.dateTo) params.set('dateTo', filters.dateTo);
+  if (filters.cert) params.set('cert', filters.cert);
+  if (filters.cloud) params.set('cloud', filters.cloud);
+  if (filters.launch) params.set('launch', filters.launch);
+  if (filters.internal) params.set('internal', filters.internal);
 
   return params;
 }
@@ -64,6 +82,10 @@ export function countActiveFilters(filters: DashboardFilters, defaultBank?: stri
   if (filters.dateTo) count += 1;
   if (filters.sortOrder === 'ASC') count += 1;
   if (defaultBank && filters.bank && filters.bank !== defaultBank) count += 1;
+  if (filters.cert) count += 1;
+  if (filters.cloud) count += 1;
+  if (filters.launch) count += 1;
+   if (filters.internal) count += 1;
 
   return count;
 }

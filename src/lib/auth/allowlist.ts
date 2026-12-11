@@ -1,5 +1,4 @@
 
-// src\lib\auth\allowlist.ts
 export type Role = 'admin' | 'manager' | 'viewer';
 
 export interface AllowedUser {
@@ -123,6 +122,8 @@ export function isAllowedEmail(email?: string | null): boolean {
 export function canAccessBank(email: string, bankCode: string): boolean {
   const user = getAllowedUserByEmail(email);
   if (!user) return false;
+  // 🆕 Админы могут смотреть все банки сразу
+  if (bankCode === 'all') return user.role === 'admin';
   return user.banks.includes(normalizeBankCode(bankCode));
 }
 

@@ -4,6 +4,8 @@ import { authOptions } from '@/auth';
 import { auditAuthSignOut } from '@/lib/audit';
 import { getAllowedUserByEmail } from '@/lib/auth/allowlist';
 
+export const dynamic = 'force-dynamic'; 
+
 export async function POST() {
   const session = await getServerSession(authOptions);
   const email = session?.user?.email ?? null;

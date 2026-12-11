@@ -7,7 +7,7 @@ import { canAccessBank, getAllowedUserByEmail } from '@/lib/auth/allowlist';
 import { fetchDeals } from '@/domains/bank-dashboard/api/fetchDeals';
 
 type SortBy = 'DATE_CREATE' | 'TITLE';
-
+export const dynamic = 'force-dynamic'; 
 export async function GET(request: NextRequest) {
   const session = await getServerSession(authOptions);
   const email = session?.user?.email ?? null;

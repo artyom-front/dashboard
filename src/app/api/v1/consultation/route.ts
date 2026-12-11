@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { env } from '@/domains/shared/config/env';
+import { bitrixWebhook } from '@/domains/shared/config/env';  // ✅ только bitrixWebhook
 import { z } from 'zod';
 
+
+export const dynamic = 'force-dynamic'; 
 const consultationSchema = z.object({
   companyName: z.string().min(1), inn: z.string().min(10).max(12),
   contactName: z.string().min(1), phone: z.string().min(1),
@@ -35,11 +37,13 @@ export async function POST(request: NextRequest) {
 async function createContact(data: z.infer<typeof consultationSchema>) {
   const nameParts = data.contactName.trim().split(/\s+/);
   const lastName = nameParts[0] || ''; const firstName = nameParts[1] || ''; const secondName = nameParts[2] || '';
-  return (await fetch(`${env.bitrixWebhook}crm.contact.add`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: { NAME: firstName, LAST_NAME: lastName, SECOND_NAME: secondName, PHONE: [{ VALUE: data.phone, VALUE_TYPE: 'WORK' }], EMAIL: [{ VALUE: data.email, VALUE_TYPE: 'WORK' }], SOURCE_ID: 'WEB_FORM', SOURCE_DESCRIPTION: 'Форма заявки на консультацию (дашборд)' } }) })).json();
+  // ✅ Заменено env.bitrixWebhook на bitrixWebhook
+  return (await fetch(`${bitrixWebhook}crm.contact.add`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: { NAME: firstName, LAST_NAME: lastName, SECOND_NAME: secondName, PHONE: [{ VALUE: data.phone, VALUE_TYPE: 'WORK' }], EMAIL: [{ VALUE: data.email, VALUE_TYPE: 'WORK' }], SOURCE_ID: 'WEB_FORM', SOURCE_DESCRIPTION: 'Форма заявки на консультацию (дашборд)' } }) })).json();
 }
 
 async function createDeal(data: z.infer<typeof consultationSchema>, contactId: number) {
   const sourceId = data.bankCode ? (BANK_SOURCE_MAP[data.bankCode.toLowerCase()] || 'WEB_FORM') : 'WEB_FORM';
   const comments = ['Заявка на консультацию через форму дашборда', '', `Организация: ${data.companyName}`, `ИНН: ${data.inn}`, `Контакт: ${data.contactName}`, `Телефон: ${data.phone}`, `Email: ${data.email}`, `Сайт: ${data.website}`, `Интеграция: ${data.integration}`, `Облачная касса: ${data.needCloudTerminal}`, ...(data.comment ? ['', 'Комментарий:', data.comment] : []), '', '— Автоматически —'].join('\n');
-  return (await fetch(`${env.bitrixWebhook}crm.deal.add`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: { TITLE: `Консультация: ${data.companyName}`, COMPANY_TITLE: data.companyName, STAGE_ID, CATEGORY_ID, ASSIGNED_BY_ID, CONTACT_ID: contactId, SOURCE_ID: sourceId, SOURCE_DESCRIPTION: 'Форма заявки на консультацию (дашборд)', COMMENTS: comments, UF_CRM_1605269817: data.inn, UF_CRM_1696587488771: data.website, UF_CRM_1696587549662: data.integration } }) })).json();
+  // ✅ Заменено env.bitrixWebhook на bitrixWebhook
+  return (await fetch(`${bitrixWebhook}crm.deal.add`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: { TITLE: `Консультация: ${data.companyName}`, COMPANY_TITLE: data.companyName, STAGE_ID, CATEGORY_ID, ASSIGNED_BY_ID, CONTACT_ID: contactId, SOURCE_ID: sourceId, SOURCE_DESCRIPTION: 'Форма заявки на консультацию (дашборд)', COMMENTS: comments, UF_CRM_1605269817: data.inn, UF_CRM_1696587488771: data.website, UF_CRM_1696587549662: data.integration } }) })).json();
 }

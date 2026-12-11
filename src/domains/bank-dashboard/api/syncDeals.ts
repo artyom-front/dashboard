@@ -1,310 +1,226 @@
-import { PrismaClient } from '@prisma/client';
-import { BITRIX_WEBHOOK_URL } from '@/lib/constants';
+import { prisma } from '@/lib/prisma';
+import { env } from '@/domains/shared/config/env';
+import { B24_FIELDS, SOURCE_ID_TO_BANK, INTERNAL_SOURCE_IDS, INTERNAL_TITLE_PATTERNS, extractInnFromTitle } from '../model/constants';import type { Prisma } from '@prisma/client';
+import { z } from 'zod';
+ 
+const B24DealRawSchema = z.object({ ID: z.string() }).catchall(z.unknown());
+type B24DealRaw = z.infer<typeof B24DealRawSchema>;
 
-const prisma = new PrismaClient();
+const STANDARD_SELECT = [
+  'ID', 'TITLE', 'STAGE_ID', 'CATEGORY_ID',
+  'ASSIGNED_BY_ID', 'CONTACT_ID', 'COMPANY_ID',
+  'SOURCE_ID', 'DATE_CREATE', 'DATE_MODIFY', 'COMMENTS',
+  'UF_CRM_LAST_TIMELINE_COMMENT', 'UF_CRM_LAST_TIMELINE_COMMENT_DATE',
+  'LAST_ACTIVITY_TIME',
+  'OPPORTUNITY', 'CURRENCY_ID', 'CLOSEDATE',
+  'STAGE_SEMANTIC_ID', 'MOVED_DATE', 'MOVED_BY_ID', 'IS_RECURRING',
+] as const;
 
-// Маппинг UF полей из твоей памяти
-const UF_MAP = {
-  'UF_CRM_1605269817': 'inn',
-  'UF_CRM_1745403299': 'newInn',
-  'UF_CRM_1696587488771': 'siteUrl',
-  'UF_CRM_1696587549662': 'cms',
-  'UF_CRM_1780931799': 'certDate',
-  'UF_CRM_1780931836': 'testDate',
-  'UF_CRM_1780931855': 'launchDate',
-  'UF_CRM_1777549192165': 'needOk',
-  'UF_CRM_1780931961': 'cloud',
-  'UF_CRM_1780932003': 'cloudTestDate',
-  'UF_CRM_1777549089614': 'sslStatus',
-  'UF_CRM_1777552279762': 'okType',
-  'UF_CRM_1696588034362': 'nextContactDate',
-} as const;
+const UF_SELECT = Object.values(B24_FIELDS);
 
-// Маппинг SOURCE_ID → organization_id
-// Заполнишь после создания организаций в БД
-const SOURCE_TO_ORG: Record<string, number> = {
-  'bspb': 1,
-  'sber': 2,
-  'vtb': 3,
-  'alfa': 4,
-  'tinkoff': 5,
-  'raiff': 6,
-  'otkritie': 7,
-  'psb': 8,
-};
-
-interface B24Deal {
-  ID: string;
-  TITLE: string;
-  STAGE_ID: string;
-  CATEGORY_ID: string;
-  ASSIGNED_BY_ID: string;
-  CONTACT_ID: string;
-  COMPANY_ID: string;
-  SOURCE_ID: string;
-  DATE_CREATE: string;
-  DATE_MODIFY: string;
-  COMMENTS: string;
-  [key: string]: any; // UF поля
+function str(val: unknown): string | null {
+  if (val == null) return null;
+  const s = String(val).trim();
+  return s || null;
+}
+function toInt(val: unknown): number | null {
+  if (val == null || val === '') return null;
+  const n = parseInt(String(val), 10);
+  return Number.isFinite(n) ? n : null;
+}
+function parseDate(val: unknown): Date | null {
+  if (!val) return null;
+  const d = new Date(String(val));
+  return isNaN(d.getTime()) ? null : d;
+}
+function parseBool(val: unknown): boolean | null {
+  const s = String(val).toUpperCase();
+  if (['Y', '1', 'TRUE', 'ДА'].includes(s)) return true;
+  if (['N', '0', 'FALSE', 'НЕТ'].includes(s)) return false;
+  return null;
 }
 
 export async function syncDeals(mode: 'full' | 'incremental' = 'incremental') {
-  const syncState = await prisma.syncState.upsert({
-    where: { entityType: 'deals' },
-    create: { entityType: 'deals', lastSyncAt: new Date(0), status: 'idle' },
-    update: {},
+  const lockResult = await prisma.syncState.updateMany({
+    where: { entityType: 'deals', status: 'idle' },
+    data: { status: 'running', errorMessage: null },
   });
-
-  if (syncState.status === 'running') {
-    console.log('Sync already running, skip');
+  if (lockResult.count === 0) {
+    console.log('Sync already running or locked, skipping.');
     return { skipped: true };
   }
 
-  await prisma.syncState.update({
-    where: { entityType: 'deals' },
-    data: { status: 'running', errorMessage: null },
-  });
-
   try {
-    let total = 0;
-    let updated = 0;
-    let created = 0;
-    const startTime = Date.now();
-
-    // Определяем фильтр
-    const filter: Record<string, any> = {
-      'CATEGORY_ID': 26,
-    };
-
-    if (mode === 'incremental' && syncState.lastSyncAt > new Date(0)) {
-      // Инкрементальная: только изменённые с последней синхронизации
-      // Б24 фильтр по DATE_MODIFY не всегда стабилен, используем ID > lastB24Id как fallback
-      // или DATE_MODIFY > lastSyncAt
-      filter['>DATE_MODIFY'] = syncState.lastSyncAt.toISOString().replace('T', ' ').substring(0, 19);
-    }
-
-    // Загружаем пачками по 50 (как у тебя сейчас)
+    let totalSynced = 0;
     let start = 0;
     const batchSize = 50;
     let hasMore = true;
-    let maxB24Id = syncState.lastB24Id || 0;
+    let maxB24Id = 0;
 
     while (hasMore) {
-      const params = new URLSearchParams({
-        'filter[CATEGORY_ID]': '26',
-        'select[0]': 'ID',
-        'select[1]': 'TITLE',
-        'select[2]': 'STAGE_ID',
-        'select[3]': 'CATEGORY_ID',
-        'select[4]': 'ASSIGNED_BY_ID',
-        'select[5]': 'CONTACT_ID',
-        'select[6]': 'COMPANY_ID',
-        'select[7]': 'SOURCE_ID',
-        'select[8]': 'DATE_CREATE',
-        'select[9]': 'DATE_MODIFY',
-        'select[10]': 'COMMENTS',
-        // Все UF поля — критически важно, как ты помнишь
-        'select[11]': 'UF_CRM_1605269817',
-        'select[12]': 'UF_CRM_1745403299',
-        'select[13]': 'UF_CRM_1696587488771',
-        'select[14]': 'UF_CRM_1696587549662',
-        'select[15]': 'UF_CRM_1780931799',
-        'select[16]': 'UF_CRM_1780931836',
-        'select[17]': 'UF_CRM_1780931855',
-        'select[18]': 'UF_CRM_1777549192165',
-        'select[19]': 'UF_CRM_1780931961',
-        'select[20]': 'UF_CRM_1780932003',
-        'select[21]': 'UF_CRM_1777549089614',
-        'select[22]': 'UF_CRM_1777552279762',
-        'select[23]': 'UF_CRM_1696588034362',
-        'start': String(start),
+      const params = new URLSearchParams({ start: String(start) });
+      params.append('filter[CATEGORY_ID]', '26');
+      [...STANDARD_SELECT, ...UF_SELECT].forEach((field, i) => {
+        params.append(`select[${i}]`, field);
       });
 
-      // Добавляем фильтр DATE_MODIFY для инкрементальной
-      if (mode === 'incremental' && syncState.lastSyncAt > new Date(0)) {
-        params.append('filter[>DATE_MODIFY]', syncState.lastSyncAt.toISOString().replace('T', ' ').substring(0, 19));
+      if (mode === 'incremental') {
+        const state = await prisma.syncState.findUnique({ where: { entityType: 'deals' } });
+        if (state && state.lastSyncAt > new Date(0)) {
+          params.append('filter[>DATE_MODIFY]', state.lastSyncAt.toISOString().replace('T', ' ').substring(0, 19));
+        }
       }
 
-      const res = await fetch(`${BITRIX_WEBHOOK_URL}crm.deal.list?${params.toString()}`);
+      const res = await fetch(`${env.BITRIX_WEBHOOK_URL}crm.deal.list?${params.toString()}`);
+      if (!res.ok) throw new Error(`Bitrix API error: ${res.status} ${res.statusText}`);
       const data = await res.json();
+      const rawDeals = (data.result as B24DealRaw[] | undefined) ?? [];
+      if (rawDeals.length === 0) break;
 
-      if (!data.result || data.result.length === 0) {
-        hasMore = false;
-        break;
-      }
+      // 👇 ИСТОРИЯ СТАДИЙ, ШАГ A: читаем предыдущие стадии всех сделок в батче
+      const batchIds = rawDeals.map((d) => parseInt(d.ID, 10));
+      const existingDeals = await prisma.deal.findMany({
+        where: { b24Id: { in: batchIds } },
+        select: { b24Id: true, stageId: true },
+      });
+      const prevStageMap = new Map(existingDeals.map((d) => [d.b24Id, d.stageId]));
 
-      for (const b24Deal of data.result) {
-        const result = await upsertDeal(b24Deal);
-        if (result.created) created++;
-        else updated++;
-        total++;
+      // 👇 ИСТОРИЯ СТАДИЙ, ШАГ B: собираем массив Prisma-операций (upsert + возможный create в history)
+      const operations: Prisma.PrismaPromise<unknown>[] = [];
 
-        const b24Id = parseInt(b24Deal.ID);
+      for (const deal of rawDeals) {
+        const b24Id = parseInt(deal.ID, 10);
         if (b24Id > maxB24Id) maxB24Id = b24Id;
+
+        const rawSourceId = str(deal.SOURCE_ID);
+        const orgCode = rawSourceId
+          ? (SOURCE_ID_TO_BANK[rawSourceId] ?? rawSourceId.toLowerCase())
+          : undefined;
+
+        const titleStr = str(deal.TITLE) ?? '';
+        const isInternal =
+          (rawSourceId ? INTERNAL_SOURCE_IDS.includes(rawSourceId) : false) ||
+          INTERNAL_TITLE_PATTERNS.some((p) => titleStr.toUpperCase().includes(p.toUpperCase()));
+
+        let organizationId: number | null = null;
+        if (orgCode) {
+          const org = await prisma.organization.upsert({
+            where: { code: orgCode },
+            create: { code: orgCode, name: orgCode.toUpperCase(), b24SourceIds: [orgCode] },
+            update: {},
+          });
+          organizationId = org.id;
+        }
+
+        const newStage = str(deal.STAGE_ID);
+
+        const fields = {
+          title: str(deal.TITLE),
+          stageId: newStage,
+          categoryId: toInt(deal.CATEGORY_ID),
+          assignedById: toInt(deal.ASSIGNED_BY_ID),
+          contactId: toInt(deal.CONTACT_ID),
+          companyId: toInt(deal.COMPANY_ID),
+          sourceId: rawSourceId,
+          inn: str(deal[B24_FIELDS.INN]) ?? str(deal[B24_FIELDS.NEW_INN]) ?? extractInnFromTitle(str(deal.TITLE)),
+          newInn: str(deal[B24_FIELDS.NEW_INN]),
+          siteUrl: str(deal[B24_FIELDS.SITE]),
+          cms: str(deal[B24_FIELDS.CMS]),
+          certDate: parseDate(deal[B24_FIELDS.CERT_DATE]),
+          testDate: parseDate(deal[B24_FIELDS.TEST_DATE_NEW]) ?? parseDate(deal[B24_FIELDS.TEST_DATE_OLD]),
+          launchDate: parseDate(deal[B24_FIELDS.LAUNCH_DATE_NEW]) ?? parseDate(deal[B24_FIELDS.LAUNCH_DATE_OLD]),
+          needOk: parseBool(deal[B24_FIELDS.NEED_OK]),
+          cloud: parseBool(deal[B24_FIELDS.CLOUD]),
+          cloudTestDate: parseDate(deal[B24_FIELDS.CLOUD_TEST_DATE_NEW]) ?? parseDate(deal[B24_FIELDS.CLOUD_TEST_DATE]),
+          sslStatus: str(deal[B24_FIELDS.SSL_STATUS]),
+          okType: str(deal[B24_FIELDS.OK_TYPE]),
+          nextContactDate: parseDate(deal[B24_FIELDS.NEXT_CONTACT_DATE]),
+          b24DateCreate: parseDate(deal.DATE_CREATE),
+          b24DateModify: parseDate(deal.DATE_MODIFY),
+          opportunity: deal.OPPORTUNITY != null && deal.OPPORTUNITY !== ''
+            ? (parseFloat(String(deal.OPPORTUNITY)) || null) : null,
+          currencyId: str(deal.CURRENCY_ID),
+          stageSemanticId: str(deal.STAGE_SEMANTIC_ID),
+          closeDate: parseDate(deal.CLOSEDATE),
+          movedDate: parseDate(deal.MOVED_DATE),
+          movedById: toInt(deal.MOVED_BY_ID),
+          rawData: deal as unknown as Prisma.InputJsonValue,
+          isInternal, 
+        };
+
+        // 🛡 Защита от потери данных: null → undefined (Prisma пропустит поле)
+           const updateData = Object.fromEntries(
+          Object.entries(fields).map(([k, v]) => [k, v === null ? undefined : v])
+        );
+
+            const createData = {
+          b24Id,
+          ...fields,
+          ...(organizationId !== null ? { organizationId } : {}),
+        };
+
+
+         const updateDataObj = {
+          ...updateData,
+          deleted: false,
+          ...(organizationId !== null ? { organizationId } : {}),
+        };
+
+        const upsertOp = prisma.deal.upsert({
+          where: { b24Id },
+          create: createData,
+          update: updateDataObj,
+        });
+        operations.push(upsertOp);
+
+        // 👇 ИСТОРИЯ СТАДИЙ, ШАГ C: фиксируем переход или начальную стадию
+        const prevStage = prevStageMap.get(b24Id);
+
+        if (!prevStageMap.has(b24Id) && newStage) {
+          // Новая сделка: seed-запись с датой создания
+          operations.push(prisma.dealStageHistory.create({
+            data: {
+              dealB24Id: b24Id,
+              fromStageId: null,
+              toStageId: newStage,
+              changedAt: parseDate(deal.DATE_CREATE) ?? new Date(),
+              source: 'seed',
+            },
+          }));
+        } else if (prevStage != null && newStage != null && prevStage !== newStage) {
+          // Стадия изменилась: фиксируем переход с реальной датой MOVED_DATE
+          operations.push(prisma.dealStageHistory.create({
+            data: {
+              dealB24Id: b24Id,
+              fromStageId: prevStage,
+              toStageId: newStage,
+              changedAt: parseDate(deal.MOVED_DATE) ?? new Date(),
+              changedById: toInt(deal.MOVED_BY_ID),
+              source: 'sync',
+            },
+          }));
+        }
       }
 
-      // Проверяем, есть ли ещё
-      if (data.result.length < batchSize) {
-        hasMore = false;
-      } else {
-        start += batchSize;
-      }
+      await prisma.$transaction(operations);
+      totalSynced += rawDeals.length;
 
-      // Защита от бесконечного цикла
-      if (start > 50000) {
-        console.warn('Safety break at 50k');
-        hasMore = false;
-      }
+      if (rawDeals.length < batchSize) hasMore = false;
+      else start += batchSize;
+      if (start > 50000) break;
     }
-
-    const duration = Date.now() - startTime;
 
     await prisma.syncState.update({
       where: { entityType: 'deals' },
-      data: {
-        status: 'idle',
-        lastSyncAt: new Date(),
-        lastB24Id: maxB24Id,
-        totalSynced: { increment: total },
-      },
+      data: { status: 'idle', lastSyncAt: new Date(), lastB24Id: maxB24Id, totalSynced: { increment: totalSynced } },
     });
 
-    console.log(`Sync completed: ${total} deals (${created} created, ${updated} updated) in ${duration}ms`);
-    return { total, created, updated, duration };
-
+    return { total: totalSynced, success: true };
   } catch (error) {
     await prisma.syncState.update({
       where: { entityType: 'deals' },
-      data: {
-        status: 'error',
-        errorMessage: error instanceof Error ? error.message : String(error),
-      },
+      data: { status: 'error', errorMessage: error instanceof Error ? error.message : String(error) },
     });
     throw error;
   }
-}
-
-async function upsertDeal(b24Deal: B24Deal) {
-  const b24Id = parseInt(b24Deal.ID);
-  const existing = await prisma.deal.findUnique({
-    where: { b24Id },
-    include: { history: { take: 1, orderBy: { changedAt: 'desc' } } },
-  });
-
-  // Парсим UF поля
-  const parsed = {
-    b24Id: b24Id,
-    title: b24Deal.TITLE || null,
-    stageId: b24Deal.STAGE_ID || null,
-    categoryId: b24Deal.CATEGORY_ID ? parseInt(b24Deal.CATEGORY_ID) : null,
-    assignedById: b24Deal.ASSIGNED_BY_ID ? parseInt(b24Deal.ASSIGNED_BY_ID) : null,
-    contactId: b24Deal.CONTACT_ID ? parseInt(b24Deal.CONTACT_ID) : null,
-    companyId: b24Deal.COMPANY_ID ? parseInt(b24Deal.COMPANY_ID) : null,
-    sourceId: b24Deal.SOURCE_ID || null,
-    organizationId: b24Deal.SOURCE_ID ? SOURCE_TO_ORG[b24Deal.SOURCE_ID] || null : null,
-    inn: b24Deal.UF_CRM_1605269817 || null,
-    newInn: b24Deal.UF_CRM_1745403299 || null,
-    siteUrl: b24Deal.UF_CRM_1696587488771 || null,
-    cms: b24Deal.UF_CRM_1696587549662 || null,
-    certDate: parseDate(b24Deal.UF_CRM_1780931799),
-    testDate: parseDate(b24Deal.UF_CRM_1780931836),
-    launchDate: parseDate(b24Deal.UF_CRM_1780931855),
-    needOk: parseBool(b24Deal.UF_CRM_1777549192165),
-    cloud: parseBool(b24Deal.UF_CRM_1780931961),
-    cloudTestDate: parseDate(b24Deal.UF_CRM_1780932003),
-    sslStatus: b24Deal.UF_CRM_1777549089614 || null,
-    okType: b24Deal.UF_CRM_1777552279762 || null,
-    nextContactDate: parseDate(b24Deal.UF_CRM_1696588034362),
-    comments: b24Deal.COMMENTS || null,
-    b24DateCreate: b24Deal.DATE_CREATE ? new Date(b24Deal.DATE_CREATE) : null,
-    b24DateModify: b24Deal.DATE_MODIFY ? new Date(b24Deal.DATE_MODIFY) : null,
-    rawData: b24Deal as any,
-    deleted: false,
-    lastSyncAt: new Date(),
-  };
-
-  if (!existing) {
-    // Создаём новую
-    const deal = await prisma.deal.create({
-      data: parsed,
-    });
-
-    // Audit: создание
-    await prisma.dealHistory.create({
-      data: {
-        dealId: deal.id,
-        changedAt: new Date(),
-        fieldName: 'CREATED',
-        oldValue: null,
-        newValue: JSON.stringify({ stageId: parsed.stageId, sourceId: parsed.sourceId }),
-        b24EventType: 'CREATE',
-      },
-    });
-
-    return { created: true, deal };
-  }
-
-  // Проверяем изменения для audit trail
-  const changes: Array<{ field: string; old: string | null; new: string | null }> = [];
-
-  const fieldsToCheck = [
-    { key: 'stageId', label: 'STAGE_ID' },
-    { key: 'assignedById', label: 'ASSIGNED_BY_ID' },
-    { key: 'inn', label: 'INN' },
-    { key: 'certDate', label: 'CERT_DATE' },
-    { key: 'testDate', label: 'TEST_DATE' },
-    { key: 'launchDate', label: 'LAUNCH_DATE' },
-    { key: 'needOk', label: 'NEED_OK' },
-    { key: 'cloud', label: 'CLOUD' },
-    { key: 'sslStatus', label: 'SSL_STATUS' },
-    { key: 'okType', label: 'OK_TYPE' },
-    { key: 'comments', label: 'COMMENTS' },
-  ] as const;
-
-  for (const { key, label } of fieldsToCheck) {
-    const oldVal = existing[key as keyof typeof existing];
-    const newVal = parsed[key as keyof typeof parsed];
-    
-    // Сравниваем как строки (для дат тоже подходит)
-    const oldStr = oldVal === null ? null : String(oldVal);
-    const newStr = newVal === null ? null : String(newVal);
-    
-    if (oldStr !== newStr) {
-      changes.push({ field: label, old: oldStr, new: newStr });
-    }
-  }
-
-  // Обновляем
-  const deal = await prisma.deal.update({
-    where: { b24Id },
-    data: parsed,
-  });
-
-  // Пишем историю
-  if (changes.length > 0) {
-    await prisma.dealHistory.createMany({
-      data: changes.map(c => ({
-        dealId: deal.id,
-        changedAt: new Date(),
-        fieldName: c.field,
-        oldValue: c.old,
-        newValue: c.new,
-        b24EventType: 'UPDATE',
-      })),
-    });
-  }
-
-  return { created: false, deal };
-}
-
-function parseDate(val: any): Date | null {
-  if (!val) return null;
-  const d = new Date(val);
-  return isNaN(d.getTime()) ? null : d;
-}
-
-function parseBool(val: any): boolean | null {
-  if (val === true || val === 'Y' || val === '1' || val === 1) return true;
-  if (val === false || val === 'N' || val === '0' || val === 0) return false;
-  return null;
 }

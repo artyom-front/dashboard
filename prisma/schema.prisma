@@ -62,16 +62,29 @@ model Deal {
   cloudTestDate   DateTime? @map("cloud_test_date") @db.Date
   sslStatus       String?   @map("ssl_status") @db.VarChar(50)
   okType          String?   @map("ok_type") @db.VarChar(50)
-  nextContactDate DateTime? @map("next_contact_date") @db.Date
-  comments        String?   @db.Text
+  nextContactDate DateTime? @map("next_contact_date") @db.Date 
   b24DateCreate   DateTime? @map("b24_date_create") @db.Timestamptz(3)
   b24DateModify   DateTime? @map("b24_date_modify") @db.Timestamptz(3)
   rawData         Json?     @map("raw_data")
   lastSyncAt      DateTime  @default(now()) @map("last_sync_at") @db.Timestamptz(3)
   deleted         Boolean   @default(false)
+  isInternal      Boolean   @default(false) @map("is_internal")
+
+  opportunity      Float?    @map("opportunity")
+  currencyId       String?   @map("currency_id") @db.VarChar(10)
+  stageSemanticId  String?   @map("stage_semantic_id") @db.VarChar(20)
+  closeDate        DateTime? @map("close_date") @db.Timestamptz(3)
+  movedDate        DateTime? @map("moved_date") @db.Timestamptz(3)
+  movedById        Int?      @map("moved_by_id")
+
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   history         DealHistory[]
+  assignee     B24User?         @relation(fields: [assignedById], references: [id])
+  comments     DealComment[]
+  stageHistory DealStageHistory[]
+
+
   @@index([organizationId])
   @@index([stageId])
   @@index([b24DateCreate])
@@ -81,6 +94,54 @@ model Deal {
   @@index([inn])
   @@index([deleted, organizationId, b24DateCreate])
   @@map("deals")
+}
+
+model B24User {
+  id        Int      @id
+  email     String?
+  name      String?
+  lastName  String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt    @map("updated_at")  @db.Timestamptz(3)
+  deals     Deal[]
+  @@map("b24_users")
+}
+
+model B24Contact {
+  id        Int      @id
+  name      String?
+  lastName  String?
+  phone     String?
+  email     String?
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@map("b24_contacts")
+}
+
+model DealComment {
+  id        Int       @id @default(autoincrement())
+  b24Id     Int       @unique @map("b24_id")
+  dealB24Id Int       @map("deal_b24_id")
+  deal      Deal      @relation(fields: [dealB24Id], references: [b24Id], onDelete: Cascade)
+  authorId  Int?      @map("author_id")
+  text      String    @db.Text
+  createdAt DateTime  @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime? @map("updated_at") @db.Timestamptz(3)
+  @@index([dealB24Id, createdAt])
+  @@map("deal_comments")
+}
+
+model DealStageHistory {
+  id          Int      @id @default(autoincrement())
+  dealB24Id   Int      @map("deal_b24_id")
+  deal        Deal     @relation(fields: [dealB24Id], references: [b24Id], onDelete: Cascade)
+  fromStageId String?  @map("from_stage_id") @db.VarChar(50)
+  toStageId   String   @map("to_stage_id") @db.VarChar(50)
+  changedAt   DateTime @map("changed_at") @db.Timestamptz(3)
+  changedById Int?     @map("changed_by_id")
+  source      String   @default("sync") @db.VarChar(20) // sync | seed | webhook
+  @@index([dealB24Id, changedAt])
+  @@map("deal_stage_history")
 }
 
 model DealHistory {

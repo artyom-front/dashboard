@@ -1,27 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/auth';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
 import { canAccessBank } from '@/lib/auth/allowlist';
+import { auditAccessDenied } from '@/lib/audit';
+import { getDealAnalytics } from '@/domains/bank-dashboard/api/getDealAnalytics';
+import { B24_FIELDS, BANK_TO_SOURCE_ID, BANK_TO_SOURCE_IDS, extractInnFromTitle } from '@/domains/bank-dashboard/model/constants'; // 🆕 добавлен extractInnFromTitle
+import type { Prisma } from '@prisma/client';
 
-const prisma = new PrismaClient();
+export const dynamic = 'force-dynamic'; 
 
-// Маппинг URL-параметра ?bank=spb → код организации в БД
 const BANK_URL_TO_CODE: Record<string, string> = {
-  'spb': 'bspb',
-  'sber': 'sber',
-  'vtb': 'vtb',
-  'alfa': 'alfa',
-  'tinkoff': 'tinkoff',
-  'raiff': 'raiff',
-  'otkritie': 'otkritie',
-  'psb': 'psb',
-};
-
-// Временный маппинг SOURCE_ID → bank (заполни после Шага 1)
-const SOURCE_ID_TO_BANK: Record<string, string> = {
-  '21': 'bspb',   // <-- ЗАМЕНИ на свой source_id из Шага 1
-  // '21': 'sber',
+  spb: 'bspb', bspb: 'bspb', sber: 'sber', vtb: 'vtb', alfa: 'alfa',
+  tinkoff: 'tinkoff', raiff: 'raiff', otkritie: 'otkritie', psb: 'psb',
 };
 
 export async function GET(req: NextRequest) {
@@ -31,110 +22,233 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
-  const bankParam = searchParams.get('bank') || 'all';
-  const bankCode = BANK_URL_TO_CODE[bankParam] || bankParam;
-  const stageId = searchParams.get('stage');
-  const search = searchParams.get('search');
-  const dateFrom = searchParams.get('dateFrom');
-  const dateTo = searchParams.get('dateTo');
-  const page = parseInt(searchParams.get('page') || '1');
-  const limit = parseInt(searchParams.get('limit') || '50');
+  const rawBankParam = searchParams.get('bank') || 'all';
+  const bankCode = rawBankParam === 'all'
+    ? 'all'
+    : (BANK_URL_TO_CODE[rawBankParam.toLowerCase()] || rawBankParam.toLowerCase());
 
-  if (!canAccessBank(session.user.email, bankParam)) {
+  if (!canAccessBank(session.user.email, bankCode)) {
+    auditAccessDenied({
+      email: session.user.email,
+      reason: 'bank_scope_denied',
+      resource: 'api.v1.deals-db',
+      bank: rawBankParam,
+    });
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const where: any = { deleted: false };
+  const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+  const limit = Math.min(1000, Math.max(1, parseInt(searchParams.get('limit') || searchParams.get('perPage') || '50', 10) || 50));
 
-  // Фильтр по банку: ищем по organization.code ИЛИ по sourceId (fallback)
-  if (bankCode !== 'all') {
-    const sourceIds = Object.entries(SOURCE_ID_TO_BANK)
-      .filter(([_, bank]) => bank === bankCode)
-      .map(([id]) => id);
+  const stageId = searchParams.get('stageId')?.trim() || searchParams.get('stage')?.trim() || undefined;
+  const search = searchParams.get('search')?.trim() || undefined;
+  const dateFrom = searchParams.get('dateFrom')?.trim() || undefined;
+  const dateTo = searchParams.get('dateTo')?.trim() || undefined;
 
-    if (sourceIds.length > 0) {
-      where.OR = [
-        { organization: { code: bankCode } },
-        { sourceId: { in: sourceIds } },
-      ];
-    } else {
-      where.organization = { code: bankCode };
-    }
+  // 🆕 Фильтры по флагам
+  const cert = searchParams.get('cert');
+  const cloud = searchParams.get('cloud');
+  const launch = searchParams.get('launch');
+
+  const internal = searchParams.get('internal');
+  const isAdmin = session.user.role === 'admin';
+  const whereConditions: Prisma.DealWhereInput[] = [{ deleted: false }];
+
+  if (internal === 'show' && isAdmin) {
+    // Админ явно просит показать все — не фильтруем
+  } else if (internal === 'only' && isAdmin) {
+    // Админ просит показать только внутренние
+    whereConditions.push({ isInternal: true });
+  } else {
+    // По умолчанию: скрываем внутренние от всех (и от менеджеров всегда)
+    whereConditions.push({ isInternal: false });
   }
 
-  if (stageId) where.stageId = stageId;
+
+  if (bankCode !== 'all') {
+      const sourceIds = BANK_TO_SOURCE_IDS[bankCode] || [];
+      
+      if (sourceIds.length > 0) {
+        // Фильтруем по организации ИЛИ по любому из source_id
+        whereConditions.push({
+          OR: [
+            { organization: { code: bankCode } },
+            { sourceId: { in: sourceIds } },
+          ],
+        });
+      } else {
+        // Если source_id нет, фильтруем только по организации
+        whereConditions.push({ organization: { code: bankCode } });
+      }
+    }
+
+  if (stageId) whereConditions.push({ stageId });
 
   if (search) {
-    where.OR = [
-      { title: { contains: search, mode: 'insensitive' } },
-      { inn: { contains: search, mode: 'insensitive' } },
-      { siteUrl: { contains: search, mode: 'insensitive' } },
-    ];
+    whereConditions.push({
+      OR: [
+        { title: { contains: search, mode: 'insensitive' } },
+        { inn: { contains: search, mode: 'insensitive' } },
+        { siteUrl: { contains: search, mode: 'insensitive' } },
+      ],
+    });
   }
 
   if (dateFrom || dateTo) {
-    where.b24DateCreate = {};
-    if (dateFrom) where.b24DateCreate.gte = new Date(dateFrom);
-    if (dateTo) where.b24DateCreate.lte = new Date(dateTo);
+    const dateFilter: Prisma.DateTimeFilter<'Deal'> = {};
+    if (dateFrom) dateFilter.gte = new Date(dateFrom);
+    if (dateTo) dateFilter.lte = new Date(dateTo);
+    whereConditions.push({ b24DateCreate: dateFilter });
   }
 
+  // 🆕 Применение фильтров cert/cloud/launch
+  if (cert === 'yes') whereConditions.push({ certDate: { not: null } });
+  if (cert === 'no') whereConditions.push({ certDate: null });
+
+  if (cloud === 'yes') whereConditions.push({ cloudTestDate: { not: null } });
+  if (cloud === 'no') whereConditions.push({ cloudTestDate: null });
+
+  if (launch === 'yes') whereConditions.push({ launchDate: { not: null } });
+  if (launch === 'no') whereConditions.push({ launchDate: null });
+
+  const where: Prisma.DealWhereInput = { AND: whereConditions };
   const skip = (page - 1) * limit;
 
-  const [deals, total] = await Promise.all([
-    prisma.deal.findMany({
-      where,
-      orderBy: { b24DateCreate: 'desc' },
-      skip,
-      take: limit,
-      include: { organization: { select: { code: true, name: true } } },
-    }),
-    prisma.deal.count({ where }),
-  ]);
+  try {
+    const [deals, total, summary] = await Promise.all([
+      prisma.deal.findMany({
+        where,
+        orderBy: { b24DateCreate: 'desc' },
+        skip,
+        take: limit,
+        include: { 
+          organization: { select: { code: true, name: true } }, 
+          assignee: true 
+        },
+      }),
+      prisma.deal.count({ where }),
+      getDealAnalytics(where),
+    ]);
 
-  // Трансформируем в формат Б24 (фронт ожидает UPPER_CASE поля)
-  const mappedDeals = deals.map(d => ({
-    ID: String(d.b24Id),
-    TITLE: d.title || '',
-    STAGE_ID: d.stageId || '',
-    CATEGORY_ID: d.categoryId ? String(d.categoryId) : '26',
-    ASSIGNED_BY_ID: d.assignedById ? String(d.assignedById) : null,
-    CONTACT_ID: d.contactId ? String(d.contactId) : null,
-    COMPANY_ID: d.companyId ? String(d.companyId) : null,
-    SOURCE_ID: d.sourceId,
-    DATE_CREATE: d.b24DateCreate ? d.b24DateCreate.toISOString() : null,
-    DATE_MODIFY: d.b24DateModify ? d.b24DateModify.toISOString() : null,
-    COMMENTS: d.comments || '',
-    UF_CRM_1605269817: d.inn,
-    UF_CRM_1745403299: d.newInn,
-    UF_CRM_1696587488771: d.siteUrl,
-    UF_CRM_1696587549662: d.cms,
-    UF_CRM_1780931799: d.certDate ? d.certDate.toISOString().split('T')[0] : null,
-    UF_CRM_1780931836: d.testDate ? d.testDate.toISOString().split('T')[0] : null,
-    UF_CRM_1780931855: d.launchDate ? d.launchDate.toISOString().split('T')[0] : null,
-    UF_CRM_1777549192165: d.needOk ? 'Y' : 'N',
-    UF_CRM_1780931961: d.cloud ? 'Y' : 'N',
-    UF_CRM_1780932003: d.cloudTestDate ? d.cloudTestDate.toISOString().split('T')[0] : null,
-    UF_CRM_1777549089614: d.sslStatus,
-    UF_CRM_1777552279762: d.okType,
-    UF_CRM_1696588034362: d.nextContactDate ? d.nextContactDate.toISOString().split('T')[0] : null,
-    _organizationName: d.organization?.name || null,
-  }));
+    const ids = deals.map((d) => d.b24Id);
 
-  // KPIs по стадиям
-  const kpis = await prisma.deal.groupBy({
-    by: ['stageId'],
-    where: { deleted: false, ...(bankCode !== 'all' ? where : {}) },
-    _count: { stageId: true },
-  });
+    const [comments, stages, contacts] = await Promise.all([
+      prisma.dealComment.findMany({
+        where: { dealB24Id: { in: ids } },
+        orderBy: { createdAt: 'desc' },
+        select: { dealB24Id: true, createdAt: true, text: true, authorId: true },
+      }),
+      prisma.dealStageHistory.findMany({
+        where: { dealB24Id: { in: ids } },
+        orderBy: { changedAt: 'desc' },
+        select: { dealB24Id: true, fromStageId: true, toStageId: true, changedAt: true },
+      }),
+      prisma.b24Contact.findMany({
+        where: {
+          id: {
+            in: deals
+              .map((d) => d.contactId)
+              .filter((x): x is number => x != null),
+          },
+        },
+        select: { id: true, name: true, lastName: true, phone: true, email: true },
+      }),
+    ]);
 
-  const kpiMap = kpis.reduce((acc, k) => {
-    acc[k.stageId || 'UNKNOWN'] = k._count.stageId;
-    return acc;
-  }, {} as Record<string, number>);
+    const lastContactMap = new Map<number, { date: Date; text: string; authorId: number | null }>();
+    for (const c of comments) {
+      if (!lastContactMap.has(c.dealB24Id)) {
+        lastContactMap.set(c.dealB24Id, { date: c.createdAt, text: c.text, authorId: c.authorId });
+      }
+    }
 
-  return NextResponse.json({
-    deals: mappedDeals,
-    meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
-    kpis: kpiMap,
-  });
+    const stageSinceMap = new Map<number, Date>();
+    for (const s of stages) {
+      if (!stageSinceMap.has(s.dealB24Id)) {
+        stageSinceMap.set(s.dealB24Id, s.changedAt);
+      }
+    }
+
+    const contactMap = new Map(contacts.map((c) => [c.id, c]));
+
+    const dateOnly = (d: Date | null | undefined) => (d ? d.toISOString().split('T')[0] : null);
+
+    const mappedDeals = deals.map((d) => {
+      const lastContact = lastContactMap.get(d.b24Id);
+      
+      const dealComments = comments
+        .filter(c => c.dealB24Id === d.b24Id)
+        .map(c => ({
+          date: c.createdAt.toISOString(),
+          text: c.text,
+          authorId: c.authorId,
+        }));
+
+      const dealStageHistory = stages
+        .filter(s => s.dealB24Id === d.b24Id)
+        .map(s => ({
+          from: s.fromStageId,
+          to: s.toStageId,
+          date: s.changedAt.toISOString(),
+        }));
+
+      const contact = d.contactId != null ? contactMap.get(d.contactId) : undefined;
+
+      return {
+        ID: String(d.b24Id),
+        TITLE: d.title || '',
+        STAGE_ID: d.stageId || '',
+        DATE_CREATE: d.b24DateCreate?.toISOString() || null,
+        DATE_MODIFY: d.b24DateModify?.toISOString() || null,
+        ASSIGNED_BY_ID: d.assignedById != null ? String(d.assignedById) : null,
+        ASSIGNED_BY_NAME: d.assignee
+          ? [d.assignee.name, d.assignee.lastName].filter(Boolean).join(' ').trim() || null
+          : null,
+        CONTACT_NAME: contact
+          ? [contact.name, contact.lastName].filter(Boolean).join(' ').trim() || null
+          : null,
+        CONTACT_PHONE: contact?.phone ?? null,
+        CONTACT_EMAIL: contact?.email ?? null,
+        COMMENTS: lastContact?.text ?? '',
+        LAST_CONTACT_DATE: lastContact?.date?.toISOString() ?? null,
+        LAST_COMMENT_DATE: lastContact?.date?.toISOString() ?? null,
+        STAGE_SINCE: stageSinceMap.get(d.b24Id)?.toISOString() ?? null,
+        _comments: dealComments,
+        _stageHistory: dealStageHistory,
+        // 🆕 ИНН с фолбэком на извлечение из названия
+        [B24_FIELDS.INN]: d.inn || d.newInn || extractInnFromTitle(d.title),
+        [B24_FIELDS.NEW_INN]: d.newInn,
+        [B24_FIELDS.SITE]: d.siteUrl,
+        [B24_FIELDS.CMS]: d.cms,
+        [B24_FIELDS.CERT_DATE]: dateOnly(d.certDate),
+        [B24_FIELDS.TEST_DATE_OLD]: dateOnly(d.testDate),
+        [B24_FIELDS.TEST_DATE_NEW]: dateOnly(d.testDate),
+        [B24_FIELDS.LAUNCH_DATE_OLD]: dateOnly(d.launchDate),
+        [B24_FIELDS.LAUNCH_DATE_NEW]: dateOnly(d.launchDate),
+        [B24_FIELDS.NEED_OK]: d.needOk == null ? null : (d.needOk ? 'Y' : 'N'),
+        [B24_FIELDS.CLOUD]: d.cloud == null ? null : (d.cloud ? 'Y' : 'N'),
+        [B24_FIELDS.CLOUD_TEST_DATE]: dateOnly(d.cloudTestDate),
+        [B24_FIELDS.SSL_STATUS]: d.sslStatus,
+        [B24_FIELDS.OK_TYPE]: d.okType,
+        [B24_FIELDS.NEXT_CONTACT_DATE]: dateOnly(d.nextContactDate),
+        _organizationName: d.organization?.name || null,
+      };
+    });
+
+    const totalPages = Math.ceil(total / limit);
+    const hasNext = page < totalPages;
+
+    return NextResponse.json({
+      deals: mappedDeals,
+      total,
+      page,
+      perPage: limit,
+      hasNext,
+      meta: { total, page, limit, totalPages, hasNext },
+      summary,
+    });
+  } catch (error) {
+    console.error('[deals-db] Fetch error:', error);
+    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+  }
 }

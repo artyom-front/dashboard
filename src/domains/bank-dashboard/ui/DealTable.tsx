@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useMemo, useState } from 'react';
-import { ChevronDown, HelpCircle } from 'lucide-react';
+import { ChevronDown, HelpCircle, MessageSquare, History } from 'lucide-react';
 import type { B24Deal } from '@/domains/bank-dashboard/model/types';
 import { STAGE_MAP, OK_TYPES } from '@/domains/bank-dashboard/model/constants';
 
@@ -80,7 +80,6 @@ function getValue(deal: B24Deal, keys: string[]): string {
       if (text.trim()) return text;
     }
     if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
-    // Защита от объекта-даты, который иногда приходит из Б24
     if (value && typeof value === 'object' && 'date' in value) {
       const d = (value as { date?: string }).date;
       if (d) return d;
@@ -94,10 +93,17 @@ function formatDate(value: string | undefined | null): string {
   return value.slice(0, 10).split('-').reverse().join('.');
 }
 
+function formatDateTime(value: string | undefined | null): string {
+  if (!value) return '';
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
 function SkeletonRow() {
   return (
     <tr className="border-b border-border">
-      {Array.from({ length: 8 }).map((_, i) => (
+      {Array.from({ length: 10 }).map((_, i) => (
         <td key={i} className="px-3 py-3">
           <div className="h-4 w-full animate-pulse rounded bg-muted" />
         </td>
@@ -111,6 +117,93 @@ function DetailCard({ label, value }: { label: string; value: string }) {
     <div className="rounded-lg border border-border bg-card p-3">
       <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
       <div className="mt-1 break-words text-sm text-foreground">{value || '—'}</div>
+    </div>
+  );
+}
+
+// 🆕 Лента комментариев: виден последний, остальные раскрываются вниз
+function CommentTimeline({ comments }: { comments: Array<{ date: string; text: string; authorId?: number | null }> }) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (!comments || comments.length === 0) {
+    return <div className="text-sm text-muted-foreground">Нет комментариев</div>;
+  }
+
+  const visible = expanded ? comments : comments.slice(0, 1);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+        <MessageSquare className="h-4 w-4" />
+        Лента комментариев ({comments.length})
+      </div>
+      <div className="space-y-2">
+        {visible.map((c, i) => (
+          <div key={i} className="rounded-lg border border-border bg-background p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-[11px] text-muted-foreground">{formatDateTime(c.date)}</div>
+              {c.authorId && <div className="text-[11px] text-muted-foreground">ID: {c.authorId}</div>}
+            </div>
+            <div className="mt-1 text-sm text-foreground whitespace-pre-wrap break-words">
+              {c.text || '(пустой комментарий)'}
+            </div>
+          </div>
+        ))}
+      </div>
+      {comments.length > 1 && (
+        <button
+          type="button"
+          onClick={() => setExpanded(!expanded)}
+          className="text-xs text-[#2FC6F6] hover:underline cursor-pointer"
+        >
+          {expanded ? 'Свернуть' : `Показать ещё ${comments.length - 1}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// 🆕 История стадий: виден последний переход, остальные раскрываются
+function StageTimeline({ history }: { history: Array<{ from: string | null; to: string; date: string }> }) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (!history || history.length === 0) {
+    return <div className="text-sm text-muted-foreground">Нет истории переходов</div>;
+  }
+
+  const visible = expanded ? history : history.slice(0, 1);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+        <History className="h-4 w-4" />
+        История стадий ({history.length})
+      </div>
+      <div className="space-y-2">
+        {visible.map((h, i) => (
+          <div key={i} className="rounded-lg border border-border bg-background p-3">
+            <div className="text-[11px] text-muted-foreground mb-1">{formatDateTime(h.date)}</div>
+            <div className="flex items-center gap-2 text-sm">
+              {h.from && (
+                <>
+                  <span className="text-muted-foreground">{STAGE_MAP[h.from] || h.from}</span>
+                  <span className="text-muted-foreground">→</span>
+                </>
+              )}
+              <span className="font-medium text-foreground">{STAGE_MAP[h.to] || h.to}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      {history.length > 1 && (
+        <button
+          type="button"
+          onClick={() => setExpanded(!expanded)}
+          className="text-xs text-[#2FC6F6] hover:underline cursor-pointer"
+        >
+          {expanded ? 'Свернуть' : `Показать ещё ${history.length - 1}`}
+        </button>
+      )}
     </div>
   );
 }
@@ -137,13 +230,15 @@ export function DealTable({ data, total, page, perPage, hasNext, loading = false
         <table className="w-full text-left">
           <thead className="border-b border-border bg-muted/30 text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
-              <th className="w-[10%] px-3 py-3 font-medium">Дата</th>
-              <th className="w-[20%] px-3 py-3 font-medium">Клиент</th>
-              <th className="w-[12%] px-3 py-3 font-medium">ИНН</th>
-              <th className="w-[14%] px-3 py-3 font-medium">Исполнитель</th>
-              <th className="w-[10%] px-3 py-3 font-medium text-center">Сертификат</th>
-              <th className="w-[10%] px-3 py-3 font-medium text-center">Тест</th>
-              <th className="w-[10%] px-3 py-3 font-medium text-center">Запуск</th>
+              <th className="w-[8%] px-3 py-3 font-medium">Дата</th>
+              <th className="w-[14%] px-3 py-3 font-medium">Клиент</th>
+              <th className="w-[10%] px-3 py-3 font-medium">ИНН</th>
+              <th className="w-[12%] px-3 py-3 font-medium">Исполнитель</th>
+              <th className="w-[12%] px-3 py-3 font-medium">Стадия</th>
+              <th className="w-[10%] px-3 py-3 font-medium text-center">Посл. контакт</th>
+              <th className="w-[9%] px-3 py-3 font-medium text-center">Сертификат</th>
+              <th className="w-[9%] px-3 py-3 font-medium text-center">Тест</th>
+              <th className="w-[9%] px-3 py-3 font-medium text-center">Запуск</th>
               <th className="w-[7%] px-3 py-3 font-medium text-center">ОК</th>
             </tr>
           </thead>
@@ -158,7 +253,15 @@ export function DealTable({ data, total, page, perPage, hasNext, loading = false
                     const borderColor = STAGE_BORDER_COLORS[stageId] || '#6b7280';
                     const bgColor = STAGE_BG_COLORS[stageId] || '';
                     const okValue = getValue(deal, ['UF_CRM_1777552279762']);
-                    const commentValue = getValue(deal, ['UF_CRM_LAST_TIMELINE_COMMENT']);
+
+                    // 🆕 Новые поля из API
+                    const assignedByName = getValue(deal, ['ASSIGNED_BY_NAME', 'ASSIGNED_BY_ID']);
+                    const lastContactDate = getValue(deal, ['LAST_CONTACT_DATE']);
+                    const stageSince = getValue(deal, ['STAGE_SINCE']);
+
+                    // 🆕 Парсинг лент (если они есть в ответе API)
+                    const commentsRaw = (deal as any)._comments || [];
+                    const stageHistoryRaw = (deal as any)._stageHistory || [];
 
                     return (
                       <Fragment key={String(id ?? `${page}-${index}`)}>
@@ -192,38 +295,43 @@ export function DealTable({ data, total, page, perPage, hasNext, loading = false
                             </div>
                           </td>
                           <td className="px-3 py-3 align-top text-sm text-foreground">
-                            <div className="truncate font-medium max-w-[240px]" title={deal.TITLE}>
+                            <div className="truncate font-medium max-w-[200px]" title={deal.TITLE}>
                               {deal.TITLE}
                             </div>
                           </td>
                           <td className="px-3 py-3 align-top text-sm text-foreground">
-                            <div
-                              className="truncate font-mono text-xs"
-                              title={getValue(deal, ['UF_CRM_1605269817'])}
-                            >
+                            <div className="truncate font-mono text-xs" title={getValue(deal, ['UF_CRM_1605269817'])}>
                               {getValue(deal, ['UF_CRM_1605269817']) || '—'}
                             </div>
                           </td>
                           <td className="px-3 py-3 align-top text-sm text-foreground">
-                            <div
-                              className="truncate"
-                              title={getValue(deal, ['ASSIGNED_BY_NAME', 'ASSIGNED_BY_ID'])}
-                            >
-                              {getValue(deal, ['ASSIGNED_BY_NAME', 'ASSIGNED_BY_ID']) || '—'}
+                            <div className="truncate" title={assignedByName}>
+                              {assignedByName || '—'}
                             </div>
+                          </td>
+                          <td className="px-3 py-3 align-top text-sm text-foreground">
+                            <div className="truncate" title={STAGE_MAP[stageId] || stageId}>
+                              {STAGE_MAP[stageId] || stageId}
+                            </div>
+                            {stageSince && (
+                              <div className="text-[10px] text-muted-foreground mt-0.5">
+                                с {formatDate(stageSince)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 align-top text-center text-sm text-foreground">
+                            {formatDate(lastContactDate) || '—'}
                           </td>
                           <td className="px-3 py-3 align-top text-center text-sm text-foreground">
                             {formatDate(getValue(deal, ['UF_CRM_1780931799'])) || '—'}
                           </td>
                           <td className="px-3 py-3 align-top text-center text-sm text-foreground">
-                            {/* fallback: старый ID → новый ID */}
                             {formatDate(getValue(deal, [
                               'UF_CRM_1780931836',
                               'UF_CRM_1783350532054',
                             ])) || '—'}
                           </td>
                           <td className="px-3 py-3 align-top text-center text-sm text-foreground">
-                            {/* fallback: старый ID → новый ID */}
                             {formatDate(getValue(deal, [
                               'UF_CRM_1780931855',
                               'UF_CRM_1783350542617',
@@ -234,7 +342,7 @@ export function DealTable({ data, total, page, perPage, hasNext, loading = false
                           </td>
                         </tr>
                         <tr>
-                          <td colSpan={8} className="p-0">
+                          <td colSpan={10} className="p-0">
                             <div
                               className={[
                                 'grid overflow-hidden transition-all duration-300 ease-out',
@@ -246,7 +354,7 @@ export function DealTable({ data, total, page, perPage, hasNext, loading = false
                                   <div className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">
                                     Детали заявки #{deal.ID}
                                   </div>
-                                  <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                                  <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4 mb-4">
                                     <DetailCard label="Сайт" value={getValue(deal, ['UF_CRM_1696587488771'])} />
                                     <DetailCard label="CMS / Интеграция" value={getValue(deal, ['UF_CRM_1696587549662'])} />
                                     <DetailCard
@@ -256,7 +364,15 @@ export function DealTable({ data, total, page, perPage, hasNext, loading = false
                                         'UF_CRM_1783350550684',
                                       ]))}
                                     />
-                                    <DetailCard label="Дата связи" value={formatDate(getValue(deal, ['UF_CRM_LAST_TIMELINE_COMMENT_DATE', 'LAST_ACTIVITY_TIME','UF_CRM_1696588034362']))} />
+                                    <DetailCard
+                                      label="Дата связи"
+                                      value={formatDate(getValue(deal, [
+                                        'LAST_CONTACT_DATE',                    // 🔑 теперь из ленты комментариев
+                                        'UF_CRM_LAST_TIMELINE_COMMENT_DATE',
+                                        'LAST_ACTIVITY_TIME',
+                                        'UF_CRM_1696588034362',
+                                      ]))}
+                                    />
                                     <DetailCard
                                       label="Контакты клиента"
                                       value={
@@ -269,16 +385,13 @@ export function DealTable({ data, total, page, perPage, hasNext, loading = false
                                           .join(' / ') || '—'
                                       }
                                     />
-                                    <DetailCard label="Стадия" value={STAGE_MAP[stageId] || stageId} />
                                     <DetailCard label="Тип ОК" value={OK_TYPES[okValue] || okValue || '—'} />
                                   </div>
-                                  <div className="mt-3 rounded-lg border border-border bg-card p-3">
-                                    <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                                      Комментарий
-                                    </div>
-                                    <div className="mt-1 whitespace-pre-wrap break-words text-sm text-foreground">
-                                      {commentValue || '—'}
-                                    </div>
+
+                                  {/* 🆕 Раскрывающиеся ленты */}
+                                  <div className="grid gap-4 md:grid-cols-2">
+                                    <CommentTimeline comments={commentsRaw} />
+                                    <StageTimeline history={stageHistoryRaw} />
                                   </div>
                                 </div>
                               </div>
@@ -290,7 +403,7 @@ export function DealTable({ data, total, page, perPage, hasNext, loading = false
                   })
                 : (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-sm text-muted-foreground">
+                    <td colSpan={10} className="px-4 py-12 text-center text-sm text-muted-foreground">
                       Нет заявок по выбранным условиям
                     </td>
                   </tr>

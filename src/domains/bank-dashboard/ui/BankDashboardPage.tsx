@@ -32,8 +32,20 @@ export function BankDashboardPage({ bankCode }: BankDashboardPageProps) {
   const params = useMemo(() => new URLSearchParams(queryString), [queryString]);
 
   const availableBanks = session?.user?.banks ?? [];
+  const userRole = session?.user?.role;
   const normalizedBank = (bankCode || '').trim().toLowerCase();
-  const hasAccess = normalizedBank ? availableBanks.includes(normalizedBank) : false;
+
+  // 🆕 'all' доступен только админам, остальные — по списку банков
+  const hasAccess = normalizedBank === 'all'
+    ? userRole === 'admin'
+    : normalizedBank
+      ? availableBanks.includes(normalizedBank)
+      : false;
+
+  // 🆕 Для админов добавляем 'all' в список банков
+  const bankOptions = userRole === 'admin'
+    ? ['all', ...availableBanks]
+    : availableBanks;
 
   const filters = useMemo(() => parseDashboardFilters(params, normalizedBank), [params, normalizedBank]);
   const page = useMemo(() => toPositiveInt(params.get('page'), 1), [params]);
@@ -99,8 +111,11 @@ export function BankDashboardPage({ bankCode }: BankDashboardPageProps) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `deals-${normalizedBank}-${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(link); link.click(); link.remove();
+      // 🆕 Меняем расширение на .xlsx
+      link.download = `deals-${normalizedBank}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(link); 
+      link.click(); 
+      link.remove();
       URL.revokeObjectURL(url);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : 'Ошибка экспорта');
@@ -150,7 +165,19 @@ export function BankDashboardPage({ bankCode }: BankDashboardPageProps) {
 
       <div className="space-y-4">
         <BankDashboardKpis summary={summary} loading={loading} />
-        <CompactFilterBar filters={filters} bankOptions={availableBanks} stageOptions={summary.stageStats} defaultBank={normalizedBank} workingStageId={summary.suggestedWorkingStageId} loading={loading} isExporting={isExporting} onChange={handleFilterChange} onExport={handleExport} />
+        {/* 🆕 Передаём bankOptions вместо availableBanks */}
+        <CompactFilterBar 
+         filters={filters}
+          bankOptions={bankOptions}
+          stageOptions={summary.stageStats}
+          defaultBank={normalizedBank}
+          workingStageId={summary.suggestedWorkingStageId}
+          loading={loading}
+          isExporting={isExporting}
+          userRole={userRole}   // 🆕
+          onChange={handleFilterChange}
+          onExport={handleExport}
+        />
         {loadError ? <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/30 dark:bg-red-950/20">Ошибка: {loadError}</div> : null}
         <DealTable data={data} total={meta.total} page={meta.page} perPage={meta.perPage} hasNext={meta.hasNext} loading={loading} onPageChange={handlePageChange} />
       </div>

@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bank_dashboard_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: bank_dashboard
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    container_name: bank_dashboard_app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/bank_dashboard?schema=public
+      NEXTAUTH_URL: ${NEXTAUTH_URL}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      BITRIX_WEBHOOK_URL: ${BITRIX_WEBHOOK_URL}
+      B24_WEBHOOK_SECRET: ${B24_WEBHOOK_SECRET}
+      BANK_AUTH_ALLOWLIST_JSON: ${BANK_AUTH_ALLOWLIST_JSON}
+    ports:
+      - "3000:3000"
+    command: ["sh", "-c", "npx prisma db push --skip-generate && npx tsx src/scripts/unlock-sync.ts && npm run start"]
+
+  sync:
+    build: .
+    container_name: bank_dashboard_sync
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/bank_dashboard?schema=public
+      BITRIX_WEBHOOK_URL: ${BITRIX_WEBHOOK_URL}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+    command: ["sh", "-c", "sleep 15 && while true; do npx tsx src/scripts/sync-incremental.ts || true; sleep 3600; done"]
+
+volumes:
+  postgres_data:

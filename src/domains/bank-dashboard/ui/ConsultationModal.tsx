@@ -3,10 +3,29 @@
 import { useState } from 'react';
 import { X, Send, Building2, User, Phone, Mail, Globe, FileText, MessageSquare, Loader2 } from 'lucide-react';
 
+/**
+ * 🆕 УНИВЕРСАЛЬНАЯ ФОРМА ЗАЯВКИ.
+ *
+ * funnel = 'websiteCreation' (по умолчанию) → воронка «Создание сайта» (CATEGORY_ID 28, стадия C28:NEW «Новая заявка»).
+ *   Форма содержит пока только ФИО и Номер телефона.
+ * funnel = 'cloudCash' → воронка «Облачная касса» (CATEGORY_ID 26, стадия C26:NEW).
+ *   Прежняя полная форма (Организация, ИНН, Email, Сайт, Интеграция, Облачная касса, Комментарий) — код сохранён.
+ *
+ * Чтобы открыть форму для нужной воронки, передайте проп funnel:
+ *   <ConsultationModal isOpen={...} onClose={...} funnel="websiteCreation" />
+ */
+export type ConsultationFunnel = 'websiteCreation' | 'cloudCash';
+
+const FUNNEL_META: Record<ConsultationFunnel, { title: string; successTitle: string; successHint: string }> = {
+  websiteCreation: { title: 'Заявка на создание сайта', successTitle: 'Отправлено!', successHint: 'Заявка создана в воронке «Создание сайта»' },
+  cloudCash: { title: 'Заявка на консультацию', successTitle: 'Отправлено!', successHint: 'Сделка создана в Битрикс24' },
+};
+
 interface ConsultationModalProps {
   isOpen: boolean;
   onClose: () => void;
   bankCode?: string;
+  funnel?: ConsultationFunnel; // 🆕 целевая воронка CRM (по умолчанию — «Создание сайта»)
 }
 
 const INTEGRATION_OPTIONS = [
@@ -21,7 +40,7 @@ const CLOUD_OPTIONS = [
   { value: 'Требуется консультация', label: 'Консультация' },
 ];
 
-export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationModalProps) {
+export function ConsultationModal({ isOpen, onClose, bankCode, funnel = 'websiteCreation' }: ConsultationModalProps) {
   const [formData, setFormData] = useState({
     companyName: '',
     inn: '',
@@ -42,23 +61,30 @@ export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationMod
 
   if (!isOpen) return null;
 
+  const meta = FUNNEL_META[funnel];
+
   const validate = () => {
     const newErrors: Record<string, string> = {};
 
-    if (!formData.companyName.trim()) newErrors.companyName = 'Укажите название';
-    if (!formData.inn.trim()) newErrors.inn = 'Укажите ИНН';
-    else if (!/^\d{10,12}$/.test(formData.inn)) newErrors.inn = '10-12 цифр';
+    // 🆕 Универсальная часть — обязательны только ФИО и телефон
     if (!formData.contactName.trim()) newErrors.contactName = 'Укажите ФИО';
     if (!formData.phone.trim()) newErrors.phone = 'Укажите телефон';
-    if (!formData.integration) newErrors.integration = 'Выберите';
-    if (!formData.needCloudTerminal) newErrors.needCloudTerminal = 'Выберите';
+
+    // ✅ Старые проверки полной формы «Облачной кассы» — сохранены (нужны только для funnel="cloudCash")
+    if (funnel === 'cloudCash') {
+      if (!formData.companyName.trim()) newErrors.companyName = 'Укажите название';
+      if (!formData.inn.trim()) newErrors.inn = 'Укажите ИНН';
+      else if (!/^\d{10,12}$/.test(formData.inn)) newErrors.inn = '10-12 цифр';
+      if (!formData.integration) newErrors.integration = 'Выберите';
+      if (!formData.needCloudTerminal) newErrors.needCloudTerminal = 'Выберите';
+    }
 
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
-    
+
     e.preventDefault();
     if (!validate()) return;
 
@@ -67,7 +93,8 @@ export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationMod
       const res = await fetch('/api/v1/consultation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formData, bankCode }),
+        // 🆕 Передаём funnel — в какую воронку CRM создать «Новая заявка»
+        body: JSON.stringify({ ...formData, bankCode, funnel }),
       });
 
       if (res.ok) {
@@ -93,8 +120,8 @@ export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationMod
 
   const ic = (field: string) => `
     w-full rounded-lg border bg-background px-3 py-2 text-[13px] outline-none transition
-    ${errors[field] 
-      ? 'border-red-400 focus:border-red-500 focus:ring-1 focus:ring-red-500/20' 
+    ${errors[field]
+      ? 'border-red-400 focus:border-red-500 focus:ring-1 focus:ring-red-500/20'
       : 'border-border focus:border-[#f10d30] focus:ring-1 focus:ring-[#f10d30]/10'
     }
   `;
@@ -102,15 +129,15 @@ export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationMod
   const lbl = "mb-1 flex items-center gap-1.5 text-[12px] font-medium text-foreground";
 
   return (
-    <div 
+    <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div className="relative w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-2xl m-4 max-h-[95vh] overflow-y-auto">
         {/* Close */}
-        <button 
-          onClick={onClose} 
-          className="absolute right-3 top-3 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition" 
+        <button
+          onClick={onClose}
+          className="absolute right-3 top-3 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition"
           type="button"
         >
           <X className="h-4 w-4" />
@@ -118,18 +145,42 @@ export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationMod
 
         {/* Header */}
         <div className="mb-4 pr-6">
-          <h2 className="text-lg font-semibold text-foreground">Заявка на консультацию</h2>
-           
+          <h2 className="text-lg font-semibold text-foreground">{meta.title}</h2>
+
         </div>
 
         {success ? (
           <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-center dark:border-green-900/30 dark:bg-green-950/20">
             <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-green-100 text-green-600 text-lg">✓</div>
-            <div className="text-base font-semibold text-green-800 dark:text-green-400">Отправлено!</div>
-            <p className="text-xs text-green-600 dark:text-green-300 mt-1">Сделка создана в Битрикс24</p>
+            <div className="text-base font-semibold text-green-800 dark:text-green-400">{meta.successTitle}</div>
+            <p className="text-xs text-green-600 dark:text-green-300 mt-1">{meta.successHint}</p>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
+
+            {funnel === 'websiteCreation' ? (
+              /* ══════════════════════════════════════════════════════════
+                 🆕 Универсальная форма: только ФИО и Номер телефона.
+                 Заявка падает в воронку «Создание сайта» (28, C28:NEW)
+                 ══════════════════════════════════════════════════════════ */
+              <>
+                <div>
+                  <label className={lbl}><User className="h-3.5 w-3.5 text-muted-foreground" />ФИО *</label>
+                  <input type="text" value={formData.contactName} onChange={(e) => setFormData({ ...formData, contactName: e.target.value })} className={ic('contactName')} placeholder="Иванов И.И." />
+                  {errors.contactName && <p className="mt-0.5 text-[10px] text-red-500">{errors.contactName}</p>}
+                </div>
+
+                <div>
+                  <label className={lbl}><Phone className="h-3.5 w-3.5 text-muted-foreground" />Номер телефона *</label>
+                  <input type="tel" value={formData.phone} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} className={ic('phone')} placeholder="+7 999 249-98-42" />
+                  {errors.phone && <p className="mt-0.5 text-[10px] text-red-500">{errors.phone}</p>}
+                </div>
+              </>
+            ) : (
+              /* ══════════════════════════════════════════════════════════
+                 ✅ Прежняя полная форма воронки «Облачная касса» — код сохранён
+                 ══════════════════════════════════════════════════════════ */
+              <>
             {/* Row 1: Org + INN */}
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -195,6 +246,8 @@ export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationMod
               <label className={lbl}><MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />Комментарий</label>
               <textarea value={formData.comment} onChange={(e) => setFormData({ ...formData, comment: e.target.value })} className={ic('comment')} rows={2} placeholder="Доп. информация..." />
             </div>
+              </>
+            )}
 
             {/* Submit */}
             {submitError && (
@@ -202,9 +255,9 @@ export function ConsultationModal({ isOpen, onClose, bankCode }: ConsultationMod
                 {submitError}
               </div>
             )}
-            <button 
-              type="submit" 
-              disabled={loading} 
+            <button
+              type="submit"
+              disabled={loading}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#f10d30] px-4 py-3 text-sm font-semibold text-white transition-all hover:bg-[#d10a28] hover:shadow-lg active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer mt-2"
             >
               {loading ? <><Loader2 className="h-4 w-4 animate-spin" />Отправка...</> : <><Send className="h-4 w-4" />Отправить заявку</>}
